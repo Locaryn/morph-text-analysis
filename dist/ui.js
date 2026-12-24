@@ -1,135 +1,178 @@
+// Panneau Studio de l'analyse de texte : la tonalité, jugée par le modèle de
+// langage en service sur la machine.
 (function () {
   "use strict";
 
-  const CSS = `
-:host { display: block; width: 100%; color: var(--text, #e8edf5); font-family: inherit; box-sizing: border-box; }
-* { box-sizing: border-box; }
-.panel-container { width: 100%; max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-.header-card {
-  display: flex; align-items: center; justify-content: space-between; padding: 16px 20px;
-  background: var(--surface, rgba(255, 255, 255, 0.035)); border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
-  border-radius: var(--radius, 12px);
-}
-.title-wrap { display: flex; align-items: center; gap: 12px; }
-.icon-box {
-  width: 40px; height: 40px; border-radius: 10px; background: rgba(var(--accent-rgb, 110, 168, 254), 0.15);
-  color: var(--accent, #6ea8fe); display: grid; place-items: center; font-size: 20px;
-}
-.title { font-size: 16px; font-weight: 700; color: var(--text, #e8edf5); }
-.subtitle { font-size: 12px; color: var(--text-faint, #96a3b8); margin-top: 2px; }
-.badge {
-  display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 99px; font-size: 11px;
-  font-weight: 600; background: rgba(101, 211, 145, 0.12); color: #65d391; border: 1px solid rgba(101, 211, 145, 0.25);
-}
-.field-card {
-  display: flex; flex-direction: column; gap: 10px; background: var(--surface, rgba(255, 255, 255, 0.035));
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.1)); border-radius: var(--radius, 12px); padding: 16px;
-}
-.label { font-size: 11px; font-weight: 700; color: var(--text-dim, #94a3b8); text-transform: uppercase; letter-spacing: 0.06em; }
-.textarea {
-  width: 100%; border: 1px solid var(--border, rgba(255, 255, 255, 0.14)); border-radius: var(--radius-sm, 8px);
-  background: var(--bg, rgba(0, 0, 0, 0.25)); color: inherit; padding: 10px 12px; font: inherit; font-size: 13px; outline: none; min-height: 90px;
-}
-.btn-primary {
-  width: 100%; padding: 12px; background: var(--accent, #6ea8fe); color: #0b101b; border: none;
-  border-radius: var(--radius-sm, 8px); font-weight: 700; font-size: 14px; cursor: pointer;
-}
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.error-card {
-  padding: 14px 16px; background: rgba(240, 100, 100, 0.08); border: 1px solid rgba(240, 100, 100, 0.25);
-  border-radius: var(--radius, 12px); color: #f08a8a; font-size: 13px; line-height: 1.5;
-}
-.result-meta { font-size: 11px; color: var(--text-faint, #96a3b8); margin-top: 6px; }
-`;
+  // ── Le gabarit du panneau ─────────────────────────────────────────────────
+  // Rendu dans le document, avec les seules classes de l'application : le
+  // thème clair ou sombre s'applique sans rien recopier. Le texte passe par
+  // `textContent`, jamais par du HTML assemblé.
 
-  class LocarynTextAnalysisPanel extends HTMLElement {
-    constructor() {
-      super();
-      this.attachShadow({ mode: "open" });
-      this.text = "";
-      this.isAnalyzing = false;
-      this.result = null;
-      this.error = null;
+  /** Les propriétés de style se posent une à une, jamais par l'attribut
+   *  `style` : la politique de sécurité de l'application peut le bloquer. */
+  function poser(noeud, styles) {
+    for (const [cle, valeur] of Object.entries(styles || {})) noeud.style[cle] = valeur;
+    return noeud;
+  }
+
+  function el(balise, attributs, enfants, styles) {
+    const noeud = document.createElement(balise);
+    for (const [cle, valeur] of Object.entries(attributs || {})) {
+      if (valeur === false || valeur == null) continue;
+      noeud.setAttribute(cle, valeur === true ? "" : String(valeur));
     }
-    connectedCallback() { this.render(); }
+    noeud.append(...(enfants || []));
+    return poser(noeud, styles);
+  }
 
-    async analyze() {
-      if (!this.text.trim() || this.isAnalyzing) return;
-      this.isAnalyzing = true;
-      this.error = null;
-      this.result = null;
-      this.render();
+  function pont() {
+    return window.locaryn || window.LocarynPluginAPI || null;
+  }
+
+  function texteErreur(e) {
+    return String((e && e.message) || e)
+      .replace(/^Error:\s*/, "")
+      .replace(/^JSON-RPC error: code=-?\d+, message=/, "");
+  }
+
+  /** Appeler un outil du morph ; sa réponse arrive en texte JSON. */
+  async function appeler(outil, entree) {
+    const api = pont();
+    if (!api || !api.invokeExtensionTool) {
+      throw new Error("L'application ne répond pas à ce panneau. Rouvrez le Studio.");
+    }
+    const brut = await api.invokeExtensionTool(outil, entree || {});
+    if (typeof brut !== "string") return brut;
+    try {
+      return JSON.parse(brut);
+    } catch (_) {
+      // Un outil peut aussi rendre un message en clair : c'est lui qu'on montre.
+      throw new Error(brut || "Réponse vide.");
+    }
+  }
+
+  function bloc(titre, enfants) {
+    const tete = titre ? [el("h3", { class: "locaryn-gen-label" }, [titre], { margin: "0" })] : [];
+    return el("section", { class: "locaryn-gen-block" }, [...tete, ...enfants]);
+  }
+
+  function indication(texte) {
+    return el("p", { class: "locaryn-field-hint" }, texte ? [texte] : []);
+  }
+
+  function champ(libelle, controle, aide) {
+    const enfants = [el("label", { class: "locaryn-field-label", for: controle.id }, [libelle]), controle];
+    if (aide) enfants.push(indication(aide));
+    return el("div", { class: "locaryn-field" }, enfants, { minWidth: "0" });
+  }
+
+  function bouton(texte, genre, action) {
+    const b = el("button", { type: "button", class: genre === "principal" ? "locaryn-btn-primary" : "locaryn-btn-ghost" }, [texte], {
+      minHeight: "40px",
+    });
+    b.addEventListener("click", action);
+    return b;
+  }
+
+  /** Deux colonnes dès que la place mesurée le permet, une seule sinon. */
+  function colonnes(gauche, droite, seuil, largeurMax) {
+    const grille = el("div", {}, [gauche, droite], {
+      display: "grid",
+      alignItems: "start",
+      gap: "16px",
+      width: "100%",
+      maxWidth: largeurMax || "none",
+      gridTemplateColumns: "minmax(0,1fr)",
+    });
+    new ResizeObserver(() => {
+      const voulu = grille.getBoundingClientRect().width >= seuil ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr)";
+      if (grille.style.gridTemplateColumns !== voulu) grille.style.gridTemplateColumns = voulu;
+    }).observe(grille);
+    return grille;
+  }
+
+  /** La zone de résultat : vide, en cours, en erreur ou remplie. */
+  function zoneResultat(titre, vide) {
+    const contenu = el("div", { "aria-live": "polite" }, [], { display: "flex", flexDirection: "column", gap: "12px", minWidth: "0" });
+    const noeud = bloc(titre, [contenu]);
+    let horloge = 0;
+    const montrer = (enfants) => {
+      clearInterval(horloge);
+      contenu.replaceChildren(...enfants);
+    };
+    const zone = {
+      noeud: noeud,
+      vider: () => montrer([indication(vide)]),
+      erreur: (e) => montrer([el("div", { class: "locaryn-gen-error", role: "alert" }, [texteErreur(e)], { overflowWrap: "anywhere" })]),
+      remplir: montrer,
+      /** L'attente dit depuis combien de temps : un moteur local peut être lent. */
+      attendre: (texte) => {
+        const depart = Date.now();
+        const secondes = el("span", { "aria-hidden": "true" });
+        montrer([el("p", { class: "locaryn-field-hint", role: "status" }, [texte, secondes])]);
+        horloge = setInterval(() => {
+          if (!secondes.isConnected) return clearInterval(horloge);
+          secondes.textContent = " " + Math.floor((Date.now() - depart) / 1000) + " s";
+        }, 1000);
+      },
+    };
+    zone.vider();
+    return zone;
+  }
+
+  /** Un bouton qui lance un travail : désactivé tant qu'il manque une saisie,
+   *  et pendant le travail. L'échec s'affiche dans la zone de résultat. */
+  function lancer(b, zone, attente, pret, travail) {
+    let occupe = false;
+    const libelle = b.textContent;
+    const actualiser = () => {
+      b.disabled = occupe || !pret();
+      b.textContent = occupe ? attente : libelle;
+    };
+    b.addEventListener("click", async () => {
+      if (occupe || !pret()) return;
+      occupe = true;
+      actualiser();
+      zone.attendre(attente);
       try {
-        const bridge = window.locaryn || window.LocarynPluginAPI;
-        if (!bridge || !bridge.invokeExtensionTool) {
-          throw new Error("Le pont d'extension n'est pas disponible dans ce contexte.");
-        }
-        const res = await bridge.invokeExtensionTool("analyze_sentiment", { text: this.text });
-        const parsed = typeof res === "string" ? JSON.parse(res) : res;
-        if (!parsed || typeof parsed.sentiment !== "string" || !parsed.sentiment) {
-          throw new Error("Le moteur n'a rendu aucune tonalité.");
-        }
-        this.result = parsed;
-      } catch (err) {
-        this.error = err && err.message ? err.message : String(err);
+        zone.remplir(await travail());
+      } catch (e) {
+        console.warn("[panneau]", e);
+        zone.erreur(e);
       } finally {
-        this.isAnalyzing = false;
-        this.render();
+        occupe = false;
+        actualiser();
       }
-    }
+    });
+    actualiser();
+    return actualiser;
+  }
 
-    render() {
-      this.shadowRoot.innerHTML = `
-        <style>${CSS}</style>
-        <div class="panel-container">
-          <div class="header-card">
-            <div class="title-wrap">
-              <div class="icon-box">📊</div>
-              <div>
-                <div class="title">Studio Analyse Sémantique</div>
-                <div class="subtitle">Classification de tonalité par le modèle de langage local</div>
-              </div>
-            </div>
-            <div class="badge">Actif</div>
-          </div>
-
-          <div class="field-card">
-            <label class="label">Texte à analyser</label>
-            <textarea class="textarea" id="ta-text" placeholder="Entrez un avis, une critique ou un document pour classifier sa tonalité...">${this.text}</textarea>
-          </div>
-
-          <button class="btn-primary" id="ta-btn" ${this.isAnalyzing || !this.text.trim() ? "disabled" : ""}>
-            ${this.isAnalyzing ? "Analyse en cours..." : "Analyser le texte"}
-          </button>
-
-          ${this.error ? `<div class="error-card">${this.error}</div>` : ""}
-
-          ${this.result ? `
-            <div class="field-card" style="margin-top: 10px;">
-              <div style="font-size: 14px; font-weight: 700; color: var(--accent);">
-                Tonalité ${this.result.sentiment} (${(Number(this.result.score || 0) * 100).toFixed(0)}%)
-              </div>
-              <div class="result-meta">
-                Ce pourcentage est la certitude du modèle dans sa propre réponse, pas un score
-                calibré par une classification dédiée : aucun modèle de classification n'est
-                embarqué dans ce morph.
-              </div>
-            </div>
-          ` : ""}
-        </div>
-      `;
-
-      const textEl = this.shadowRoot.querySelector("#ta-text");
-      if (textEl) {
-        textEl.addEventListener("input", (e) => {
-          this.text = e.target.value;
-          const btn = this.shadowRoot.querySelector("#ta-btn");
-          if (btn) btn.disabled = !this.text.trim() || this.isAnalyzing;
-        });
-      }
-
-      const btn = this.shadowRoot.querySelector("#ta-btn");
-      if (btn) btn.addEventListener("click", () => this.analyze());
+  // ── Tonalité ──────────────────────────────────────────────────────────────
+  class LocarynTextAnalysisPanel extends HTMLElement {
+    connectedCallback() {
+      if (this.firstChild) return;
+      this.style.display = "block";
+      const texte = el("textarea", { class: "locaryn-textarea", id: "ta-texte", rows: 9, placeholder: "Un avis, une critique, un message…" });
+      const zone = zoneResultat("Tonalité", "La tonalité du texte s'affichera ici.");
+      const b = bouton("Analyser", "principal", () => {});
+      const actualiser = lancer(b, zone, "Analyse en cours…", () => texte.value.trim() !== "", async () => {
+        const r = await appeler("analyze_sentiment", { text: texte.value });
+        if (!r || typeof r.sentiment !== "string" || !r.sentiment) throw new Error("Le moteur n'a rendu aucune tonalité.");
+        const certitude = Math.round(Number(r.score || 0) * 100);
+        return [
+          el("div", {}, [r.sentiment.charAt(0).toUpperCase() + r.sentiment.slice(1)], { fontSize: "var(--text-lg)", fontWeight: "600" }),
+          el("div", { class: "locaryn-field-label" }, ["Certitude du modèle : " + certitude + " %"]),
+          indication("C'est la confiance du modèle dans sa propre réponse, pas le score d'un classifieur dédié."),
+        ];
+      });
+      texte.addEventListener("input", actualiser);
+      const saisie = bloc("", [
+        champ("Texte à analyser", texte),
+        el("div", { class: "locaryn-field-actions" }, [b]),
+        indication("Fait par le modèle de langage en service sur cette machine : rien n'est envoyé ailleurs."),
+      ]);
+      this.append(colonnes(saisie, zone.noeud, 760, "1280px"));
     }
   }
 

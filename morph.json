@@ -2,7 +2,7 @@
   "$schema": "https://locaryn.dev/schema/morph.json/v0.1",
   "apiVersion": "0.1",
   "name": "morph-text-analysis",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Analyse de texte : classification de tonalité par le modèle de langage local (fonctionnelle). L'extraction d'entités (NER) n'est pas implémentée et échoue explicitement plutôt que de fabriquer un résultat. Ce morph ne fournit pas de traitement par lots — sa capacité déclenche seulement l'affichage de la vue native « Batch API », dont la soumission réelle reste elle aussi à implémenter côté hôte.",
   "author": "Locaryn Team",
   "license": "Apache-2.0",
@@ -63,6 +63,14 @@
   "beta": true,
   "stability": "untested",
   "versions": [
+    {
+      "version": "2.2.1",
+      "is_beta": false,
+      "summary": "Panneau refait avec les styles de l'application : il suit le thème clair ou sombre.",
+      "tag": "v2.2.1",
+      "released_at": "2026-12-23",
+      "install_source": "Locaryn/morph-text-analysis#v2.2.1"
+    },
     {
       "version": "2.2.0",
       "is_beta": false,
